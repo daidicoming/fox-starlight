@@ -125,6 +125,7 @@
     transition: opacity .35s ease;
   }
   .overlay.hidden { display: none; }
+  .hidden { display: none !important; }
   .card {
     width: min(460px, 100%);
     background: rgba(255, 253, 247, .94);
@@ -200,6 +201,21 @@
   }
   .ghost-btn:active { transform: scale(.97); }
 
+  .nick-row { margin-top: 14px; }
+  .nick-row p { font-size: 13.5px; }
+  .nick-input {
+    margin-top: 8px; width: 100%; min-height: 48px; text-align: center;
+    border-radius: 14px; border: 1.5px solid #cde8da; background: #fff;
+    color: #2e5c50; font-size: 17px; font-weight: 700; font-family: inherit; outline: none;
+  }
+  .lb-table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 14px; }
+  .lb-table th { color: #6d8f83; font-size: 12px; padding: 6px 2px; border-bottom: 1.5px solid #d7ecdf; }
+  .lb-table td { padding: 7px 2px; border-bottom: 1px solid #e8f5ee; color: #2e5c50; font-weight: 600; }
+  .lb-table td.nick { text-align: left; max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lb-table tr.me td { background: #fff3d6; }
+  .lb-scroll { max-height: 46vh; overflow-y: auto; }
+  #lb-overlay { align-items: center; background: rgba(24,58,50,.35); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); z-index: 20; }
+
   @media (min-width: 760px) {
     .overlay { align-items: center; }
     .side-btns { top: calc(env(safe-area-inset-top, 0px) + 112px); right: 20px; }
@@ -262,6 +278,7 @@
         <span class="chip"><svg viewBox="0 0 24 24"><path d="M12 1.8l3.2 6.9 7.5.9-5.5 5.2 1.4 7.4L12 18.5l-6.6 3.7 1.4-7.4L1.3 9.6l7.5-.9z" fill="#ffd93d" stroke="#e8a91c" stroke-width="1"/></svg>大金星 +30 分</span>
       </div>
       <button class="big-btn" id="btn-start">开始收集</button>
+      <button class="ghost-btn" id="btn-lb-start">排行榜</button>
       <div class="controls-note">手机：拖动或点按移动 &nbsp;·&nbsp; 电脑：方向键 / WASD</div>
     </div>
   </div>
@@ -277,7 +294,22 @@
         <div class="result-cell"><div class="v" id="r-score">0</div><div class="k">总得分</div></div>
         <div class="result-cell"><div class="v" id="r-time">0</div><div class="k" id="r-time-k">剩余时间</div></div>
       </div>
+      <div class="nick-row hidden" id="nick-row">
+        <p>填个昵称就能上排行榜，只填一次，之后自动更新（可跳过）</p>
+        <input class="nick-input" id="nick-input" maxlength="12" placeholder="昵称（2-12字）" autocomplete="off">
+        <button class="ghost-btn" id="btn-nick-save">保存昵称并上榜</button>
+      </div>
       <button class="big-btn" id="btn-again">再来一局</button>
+      <button class="ghost-btn" id="btn-lb-end">排行榜</button>
+    </div>
+  </div>
+
+  <!-- Leaderboard -->
+  <div class="overlay hidden" id="lb-overlay">
+    <div class="card">
+      <h1 style="font-size:32px">排行榜</h1>
+      <div id="lb-body"><p>加载中…</p></div>
+      <button class="ghost-btn" id="btn-lb-close">关闭</button>
     </div>
   </div>
 
@@ -509,6 +541,7 @@
     document.getElementById("r-score").textContent = score;
     document.getElementById("r-time").textContent = win ? Math.ceil(timeLeft) + " 秒" : "0 秒";
     document.getElementById("r-time-k").textContent = win ? "剩余时间" : "剩余时间";
+    recordProgress(win);
     setTimeout(function () { if (state === "ended") endOverlay.classList.remove("hidden"); }, win ? 650 : 350);
   }
   function pauseGame() {
@@ -547,6 +580,87 @@
     if (collected >= TARGET) { endGame(true); return; }
     spawnStar();
   }
+
+  /* ---------- 排行榜：昵称只填一次永久保留，进度自动更新 ---------- */
+  var NICK_KEY = "fox-starlight-nickname";
+  var DEVICE_KEY = "fox-starlight-device-id";
+  var PROGRESS_KEY = "fox-starlight-progress";
+  var progress = { wins: 0, totalStars: 0, bestScore: 0 };
+  try {
+    var rawP = localStorage.getItem(PROGRESS_KEY);
+    if (rawP) { var pp = JSON.parse(rawP); if (pp) progress = { wins: pp.wins|0, totalStars: pp.totalStars|0, bestScore: pp.bestScore|0 }; }
+  } catch (e) {}
+  function persistProgress() { try { localStorage.setItem(PROGRESS_KEY, JSON.stringify(progress)); } catch (e) {} }
+  function getNickname() { try { return (localStorage.getItem(NICK_KEY) || "").trim(); } catch (e) { return ""; } }
+  function getDeviceId() {
+    try {
+      var id = localStorage.getItem(DEVICE_KEY);
+      if (!id) {
+        id = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() :
+          "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, function (c) {
+            var r = Math.random() * 16 | 0, v = c === "x" ? r : (r & 0x3 | 0x8); return v.toString(16);
+          });
+        localStorage.setItem(DEVICE_KEY, id);
+      }
+      return id;
+    } catch (e) { return ""; }
+  }
+  function escHtml(t) { return String(t).replace(/[&<>"']/g, function (c) { return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]; }); }
+  function submitLeaderboard() {
+    var nick = getNickname(); if (!nick) return;
+    try {
+      fetch("api/leaderboard", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ device_id: getDeviceId(), nickname: nick,
+          level: progress.wins, stars: progress.totalStars, score: progress.bestScore }) }).catch(function () {});
+    } catch (e) {}
+  }
+  function recordProgress(win) {
+    progress.totalStars += collected;
+    if (win) progress.wins += 1;
+    if (score > progress.bestScore) progress.bestScore = score;
+    persistProgress();
+    var row = document.getElementById("nick-row");
+    if (getNickname()) { row.classList.add("hidden"); submitLeaderboard(); }
+    else row.classList.remove("hidden");
+  }
+  function showLeaderboard() {
+    var overlay = document.getElementById("lb-overlay");
+    var body = document.getElementById("lb-body");
+    overlay.classList.remove("hidden");
+    body.innerHTML = "<p>加载中…</p>";
+    try {
+      fetch("api/leaderboard?limit=50&device_id=" + encodeURIComponent(getDeviceId())).then(function (r) {
+        if (!r.ok) throw new Error("unavailable");
+        return r.json();
+      }).then(function (data) {
+        var rows = (data && data.leaderboard) || [];
+        if (!rows.length) { body.innerHTML = "<p>还没有人上榜，玩一局填个昵称，你就是第一名！</p>"; return; }
+        var me = getNickname();
+        var html = "<div class='lb-scroll'><table class='lb-table'><tr><th>名次</th><th>昵称</th><th>最高分</th><th>星光</th><th>通关</th></tr>";
+        rows.forEach(function (r, i) {
+          html += "<tr" + (r.nickname === me ? " class='me'" : "") + "><td>" + (i + 1) +
+            "</td><td class='nick'>" + escHtml(r.nickname) + "</td><td>" + r.score +
+            "</td><td>★ " + r.stars + "</td><td>" + r.level + " 局</td></tr>";
+        });
+        html += "</table></div>";
+        if (data.me) html += "<p style='margin-top:10px'>我的排名：第 " + data.me.rank + " 名 · 最高分 " + data.me.score + " · ★ " + data.me.stars + "</p>";
+        body.innerHTML = html;
+      }).catch(function () { body.innerHTML = "<p>排行榜暂不可用</p>"; });
+    } catch (e) { body.innerHTML = "<p>排行榜暂不可用</p>"; }
+  }
+  document.getElementById("btn-lb-start").addEventListener("click", showLeaderboard);
+  document.getElementById("btn-lb-end").addEventListener("click", showLeaderboard);
+  document.getElementById("btn-lb-close").addEventListener("click", function () {
+    document.getElementById("lb-overlay").classList.add("hidden");
+  });
+  document.getElementById("btn-nick-save").addEventListener("click", function () {
+    var input = document.getElementById("nick-input");
+    var v = (input.value || "").trim();
+    if ([...v].length < 2 || [...v].length > 12) { input.focus(); return; }
+    try { localStorage.setItem(NICK_KEY, v); } catch (e) {}
+    document.getElementById("nick-row").classList.add("hidden");
+    submitLeaderboard();
+  });
 
   /* ---------- input ---------- */
   function setTargetFromEvent(e) {
